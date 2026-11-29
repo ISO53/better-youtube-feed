@@ -10,66 +10,99 @@
 		</div>
 
 		<div class="hero">
-			<span class="hero-value">{{ weekHidden.toLocaleString() }}</span>
-			<span class="hero-label">repeats hidden this week</span>
+			<div class="hero-main">
+				<div class="hero-row">
+					<span class="hero-value">{{ weekHidden.toLocaleString() }}</span>
+					<span class="hero-pct">{{ feedPct }}% of your feed removed</span>
+				</div>
+				<span class="hero-label">hidden this week</span>
+			</div>
 		</div>
 
-		<ul class="stat-list">
-			<li v-for="item in legend" :key="item.label" class="stat-row">
-				<span class="stat-dot" :style="{ background: item.color }"></span>
-				<span class="stat-label">{{ item.label }}</span>
-				<span class="stat-value">{{ item.value }}</span>
-			</li>
-		</ul>
-
-		<p class="today">{{ todayLine }}</p>
-
-		<div class="gauge-wrap">
-			<DonutChart :rings="donutRings" :span="90" />
+		<div class="bottom">
+			<ul class="stat-list">
+				<li v-for="item in legend" :key="item.label" class="stat-row">
+					<span class="stat-dot" :style="{ background: item.color }"></span>
+					<span class="stat-label">{{ item.label }}</span>
+					<span class="stat-value">{{ item.value }}</span>
+				</li>
+			</ul>
+			<div class="gauge-area">
+				<div class="gauge-wrap">
+					<DonutChart :rings="donutRings" :span="90" />
+				</div>
+			</div>
 		</div>
 	</main>
 </template>
 
 <script setup>
 import { AnimateIcon } from '@animate-ui/vue/icons';
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { browser } from 'wxt/browser';
 
 import Settings from '../../components/animate-ui/icons/Settings.vue';
 import DonutChart from '../../components/ui/DonutChart.vue';
-import { getDailyStats, getFeedbackSummary, getFeedSummary } from '../../lib/db.js';
+import { getDailyStats, getFeedSummary } from '../../lib/db.js';
 import { buildDonutRings, buildLegendItems } from '../../lib/stat-visuals.js';
 
-// Popup root: this week's impact at a glance + the feed composition gauge
-// (same corner-quarter design as the stats page, lib/stat-visuals.js).
+// Popup root: one weekly story — this week's hides headline with the
+// catalog-level removed-share pill (same numbers as the options hero),
+// then this week's breakdown beside the corner-quarter gauge.
 const stats = ref([]);
 const feed = reactive({ total: 0, hidden: 0, hiddenWatched: 0, hiddenIgnored: 0, whitelisted: 0 });
-const feedback = reactive({ sent: 0, resurfaced: 0, pending: 0, failed: 0 });
 let pollTimer = null;
 
 async function load() {
-	stats.value = await getDailyStats(7);
-	Object.assign(feedback, await getFeedbackSummary());
+	stats.value = await getDailyStats(3650); // all-time is tiny; slice locally
 	Object.assign(feed, await getFeedSummary());
 }
 
-const statsByDay = computed(() => new Map(stats.value.map((s) => [s.day, s])));
-
-// Last 7 days of hide events, missing days counted as zero.
 const weekHidden = computed(() => {
 	const cutoff = dayKey(-6);
 	return stats.value.filter((s) => s.day >= cutoff).reduce((sum, s) => sum + (s.hidden ?? 0), 0);
 });
 
-const todayLine = computed(() => {
-	const today = statsByDay.value.get(dayKey()) ?? {};
-	const { hidden = 0, feedbackSent = 0 } = today;
-	if (!hidden && !feedbackSent) return 'Nothing hidden today — feed is clean.';
-	return `Today · ${hidden} hidden · ${feedbackSent} sent`;
+// Same share the options hero shows: of everything ever discovered on a
+// feed, how much is currently removed.
+const feedPct = computed(() =>
+	feed.total === 0 ? 0 : Math.round((feed.hidden / feed.total) * 100),
+);
+
+// Last 7 days aggregated into the shapes the shared visuals expect. The
+// watched/ignored split isn't a stored counter pair: daily stats track the
+// ignored subset, so watched = hidden - ignored.
+const week = computed(() => {
+	const cutoff = dayKey(-6);
+	const agg = { hidden: 0, hiddenIgnored: 0, sent: 0, resurfaced: 0 };
+	for (const s of stats.value) {
+		if (s.day < cutoff) continue;
+		agg.hidden += s.hidden ?? 0;
+		agg.hiddenIgnored += s.ignored ?? 0;
+		agg.sent += s.feedbackSent ?? 0;
+		agg.resurfaced += s.resurfaced ?? 0;
+	}
+	agg.hiddenWatched = Math.max(0, agg.hidden - agg.hiddenIgnored);
+	return agg;
 });
 
-const donutRings = computed(() => buildDonutRings(feed, feedback));
-const legend = computed(() => buildLegendItems(feed, feedback));
+const donutRings = computed(() =>
+	buildDonutRings(
+		{
+			hidden: week.value.hidden,
+			hiddenWatched: week.value.hiddenWatched,
+			hiddenIgnored: week.value.hiddenIgnored,
+		},
+		{ sent: week.value.sent, resurfaced: week.value.resurfaced },
+	),
+);
+
+const legend = computed(() =>
+	buildLegendItems(
+		{ hiddenWatched: week.value.hiddenWatched, hiddenIgnored: week.value.hiddenIgnored },
+		{ sent: week.value.sent, resurfaced: week.value.resurfaced },
+	),
+);
 
 // Open as an explicit full tab; independent of options_ui.open_in_tab state.
 function openSettings() {
@@ -90,12 +123,14 @@ onUnmounted(() => clearInterval(pollTimer));
 </script>
 
 <style scoped>
-/* overflow:hidden clips the corner gauge, same trick as the stats page. */
+/* overflow:hidden clips the gauge at the popup's own rounded corner; the
+   gauge escapes the padding via negative margins so its arcs touch the
+   bottom-right edge exactly. */
 .popup {
 	position: relative;
 	overflow: hidden;
-	min-width: 300px;
-	padding: 12px 16px 112px;
+	min-width: 340px;
+	padding: 12px 16px;
 	font-family: Roboto, 'YouTube Sans', system-ui, sans-serif;
 	color: var(--byf-text);
 	background: var(--byf-surface);
@@ -138,14 +173,38 @@ onUnmounted(() => clearInterval(pollTimer));
 .hero {
 	display: flex;
 	flex-direction: column;
-	gap: 2px;
-	margin-bottom: 14px;
+	gap: 4px;
+	margin: 6px 0 16px;
+}
+
+.hero-main {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+
+.hero-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
 }
 
 .hero-value {
-	font-size: 28px;
+	font-size: 34px;
 	font-weight: 500;
-	line-height: 1.1;
+	line-height: 1;
+}
+
+/* Same pill as the options page hero. */
+.hero-pct {
+	padding: 4px 10px;
+	background: var(--byf-hover);
+	border-radius: 14px;
+	font-size: 13px;
+	font-weight: 500;
+	color: var(--byf-text);
+	white-space: nowrap;
 }
 
 .hero-label {
@@ -153,10 +212,21 @@ onUnmounted(() => clearInterval(pollTimer));
 	color: var(--byf-text-dim);
 }
 
+/* Bottom row: bullets left, gauge right. The gauge cancels the popup padding
+   on its side (negative margins) so its quarter arcs touch the corner, while
+   the bullets keep the normal 16px insets — left and bottom spacing match. */
+.bottom {
+	display: flex;
+	align-items: stretch;
+	gap: 12px;
+}
+
 .stat-list {
+	flex: 1;
+	min-width: 0;
 	display: flex;
 	flex-direction: column;
-	gap: 9px;
+	gap: 12px;
 	list-style: none;
 	margin: 0;
 	padding: 0;
@@ -183,18 +253,18 @@ onUnmounted(() => clearInterval(pollTimer));
 
 .stat-value {
 	color: var(--byf-text-dim);
+	white-space: nowrap;
 }
 
-.today {
-	position: absolute;
-	left: 16px;
-	bottom: 14px;
-	margin: 0;
-	font-size: 12px;
-	color: var(--byf-text-dim);
+.gauge-area {
+	position: relative;
+	width: 110px;
+	flex-shrink: 0;
+	overflow: hidden;
+	margin: 0 -16px -16px 0;
 }
 
-/* Quarter gauge pinned to the popup's bottom-right corner; the wrapper's
+/* Quarter gauge pinned to the area's bottom-right corner; the wrapper's
    center sits on the corner and overflow:hidden clips the rest. */
 .gauge-wrap {
 	position: absolute;

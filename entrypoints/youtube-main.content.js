@@ -1,7 +1,7 @@
 // MAIN-world bridge: the only code that touches page context. Extracts
-// feedback tokens from card Polymer data and executes feedback POSTs with
-// the page's own innertube context. The ISOLATED side drives it via
-// window.postMessage (see content/bridge.js).
+// feedback tokens from card Polymer data, executes feedback POSTs and Watch
+// Later playlist operations with the page's own innertube context. The
+// ISOLATED side drives it via window.postMessage (see content/bridge.js).
 
 const CARD_CONTAINERS = [
 	'ytd-rich-item-renderer',
@@ -35,6 +35,14 @@ export default defineContentScript({
 				respond(msg.id, extractTokens(msg.videoId));
 			} else if (msg?.type === 'byf-send-request') {
 				sendNotInterested(msg.tokens, msg.withReason)
+					.then((result) => respond(msg.id, result))
+					.catch((err) => respond(msg.id, { ok: false, error: String(err) }));
+			} else if (msg?.type === 'byf-wl-fetch') {
+				fetchWatchLaterIds()
+					.then((ids) => respond(msg.id, { ids }))
+					.catch((err) => respond(msg.id, { ids: [], error: String(err) }));
+			} else if (msg?.type === 'byf-wl-remove') {
+				removeWatchLater(msg.videoId)
 					.then((result) => respond(msg.id, result))
 					.catch((err) => respond(msg.id, { ok: false, error: String(err) }));
 			}
@@ -92,6 +100,32 @@ function collectFeedbackEndpoints(data) {
 }
 
 /**
+ * POST to a youtubei endpoint with the page's own innertube context and auth.
+ * Cookies ride along automatically (same-origin, page world).
+ * @returns {Promise<{status: number, json: Object}>}
+ */
+async function innertubePost(endpoint, body) {
+	const res = await fetch(`/youtubei/v1/${endpoint}?prettyPrint=false`, {
+		method: 'POST',
+		headers: {
+			'Content-Type': 'application/json',
+			...(await buildAuthHeaders()),
+			...(window.ytcfg?.get?.('VISITOR_DATA')
+				? { 'X-Goog-Visitor-Id': window.ytcfg.get('VISITOR_DATA') }
+				: {}),
+		},
+		body: JSON.stringify({ context: window.ytcfg?.get?.('INNERTUBE_CONTEXT'), ...body }),
+	});
+	let json = {};
+	try {
+		json = await res.json();
+	} catch {
+		// non-JSON response; callers handle via status
+	}
+	return { status: res.status, json };
+}
+
+/**
  * POST the Not-interested token; optionally follow up with the
  * "already watched" reason token from the response (two-step flow).
  * @returns {Promise<{ok: boolean, reasonSent?: boolean, error?: string}>}
@@ -119,28 +153,89 @@ async function sendNotInterested(tokens, withReason) {
 /** @returns {Promise<{isProcessed: boolean, status: number, json: Object, error?: string}>} */
 async function postFeedback(token, isReason) {
 	try {
-		const context = window.ytcfg?.get?.('INNERTUBE_CONTEXT');
-		const res = await fetch('/youtubei/v1/feedback?prettyPrint=false', {
-			method: 'POST',
-			headers: {
-				'Content-Type': 'application/json',
-				...(await buildAuthHeaders()),
-			},
-			body: JSON.stringify({
-				context,
-				feedbackTokens: [token],
-				isFeedbackTokenUnencrypted: false,
-				shouldMerge: isReason,
-			}),
+		const { status, json } = await innertubePost('feedback', {
+			feedbackTokens: [token],
+			isFeedbackTokenUnencrypted: false,
+			shouldMerge: isReason,
 		});
-		const json = await res.json();
 		return {
 			isProcessed: Boolean(json?.feedbackResponses?.[0]?.isProcessed),
-			status: res.status,
+			status,
 			json,
 		};
 	} catch (err) {
 		return { isProcessed: false, status: 0, json: {}, error: String(err) };
+	}
+}
+
+// YouTube's Watch Later list caps at 5000 videos; ~100 come back per page.
+const WL_MAX_PAGES = 50;
+
+/**
+ * Fetch the full Watch Later playlist through the site's own browse endpoint
+ * (browseId VLWL is the special Watch Later id), walking continuation pages.
+ * @returns {Promise<string[]>} videoIds, WL order
+ */
+async function fetchWatchLaterIds() {
+	const ids = new Set();
+	const seenTokens = new Set();
+	let body = { browseId: 'VLWL' };
+	for (let page = 0; page < WL_MAX_PAGES; page++) {
+		const { json } = await innertubePost('browse', body);
+		collectPlaylistIds(json, ids);
+		const token = findContinuationToken(json);
+		if (!token || seenTokens.has(token)) break;
+		seenTokens.add(token);
+		body = { continuation: token };
+	}
+	return [...ids];
+}
+
+/** Gather video ids from a browse response: classic playlist rows + new lockups. */
+function collectPlaylistIds(node, into, depth = 0) {
+	if (!node || typeof node !== 'object' || depth > 40) return;
+	for (const [key, value] of Object.entries(node)) {
+		if (key === 'playlistVideoRenderer' && typeof value?.videoId === 'string') {
+			into.add(value.videoId);
+		} else if (
+			key === 'lockupViewModel' &&
+			typeof value?.contentId === 'string' &&
+			(!value.contentType || value.contentType === 'LOCKUP_CONTENT_TYPE_VIDEO')
+		) {
+			into.add(value.contentId);
+		}
+		collectPlaylistIds(value, into, depth + 1);
+	}
+}
+
+/** First continuationCommand.token anywhere in a browse response, or null. */
+function findContinuationToken(node, depth = 0) {
+	if (!node || typeof node !== 'object' || depth > 40) return null;
+	for (const [key, value] of Object.entries(node)) {
+		if (key === 'continuationCommand' && typeof value?.token === 'string') return value.token;
+		const nested = findContinuationToken(value, depth + 1);
+		if (nested) return nested;
+	}
+	return null;
+}
+
+/**
+ * Remove one video from the Watch Later playlist.
+ * @param {string} videoId
+ * @returns {Promise<{ok: boolean, error?: string}>}
+ */
+async function removeWatchLater(videoId) {
+	try {
+		const { status, json } = await innertubePost('browse/edit_playlist', {
+			playlistId: 'WL',
+			actions: [{ action: 'ACTION_REMOVE_VIDEO_BY_VIDEO_ID', removedVideoId: videoId }],
+		});
+		if (json?.status && json.status !== 'STATUS_SUCCEEDED') {
+			return { ok: false, error: `edit_playlist returned ${json.status}` };
+		}
+		return { ok: status === 200 };
+	} catch (err) {
+		return { ok: false, error: String(err) };
 	}
 }
 

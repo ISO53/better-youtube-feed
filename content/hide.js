@@ -12,6 +12,7 @@ let settings = { ...DEFAULT_SETTINGS };
 const whitelist = new Set(); // videoIds flagged "never hide" by the user
 const recorderWatched = new Set(); // videoIds the recorder marked watched
 const ignored = new Set(); // videoIds with too many recent sightings
+const watchLater = new Set(); // videoIds currently in the user's Watch Later playlist
 
 /**
  * Inject the hiding stylesheet and load current settings.
@@ -48,6 +49,22 @@ export function setIgnored(ids) {
 	for (const id of ids) ignored.add(id);
 }
 
+/** Replace the Watch Later set (pushed by the background script). */
+export function setWatchLater(ids) {
+	watchLater.clear();
+	for (const id of ids) watchLater.add(id);
+}
+
+/** Whether the video is currently in the user's Watch Later playlist. */
+export function isWatchLater(videoId) {
+	return watchLater.has(videoId);
+}
+
+/** Current settings snapshot, for decisions outside applyHiding. */
+export function currentSettings() {
+	return settings;
+}
+
 /**
  * Whether the extension may act on this surface at all. Missing keys
  * (older stored settings) count as enabled.
@@ -74,14 +91,19 @@ export function applyHiding(card, info, videoId) {
 	const allowed = !whitelist.has(videoId);
 	// Two watched signals: YouTube's progress bar, or our own recorder.
 	// pct > 0 keeps zero-progress bars unhidden even at a 0% threshold.
+	// Watch Later videos are not spared here: once played past the threshold
+	// they count as watched like any other video.
 	const watched =
 		allowed &&
 		settings.hideWatched &&
 		(recorderWatched.has(videoId) ||
 			(info.watchedPct > 0 && info.watchedPct >= settings.watchedThresholdPct));
+	// Watch Later membership is a deliberate save, not neglect: such videos
+	// never count as ignored no matter how often they resurface unwatched.
+	const ignoreAllowed = allowed && !watchLater.has(videoId);
 	const reason = watched
 		? 'watched'
-		: allowed && settings.hideIgnored && ignored.has(videoId)
+		: ignoreAllowed && settings.hideIgnored && ignored.has(videoId)
 			? 'ignored'
 			: null;
 	card.classList.toggle(HIDDEN_CLASS, reason != null);

@@ -18,6 +18,7 @@ A browser extension that stops YouTube from showing you videos you've already wa
 
 - **Hide watched videos** - via YouTube's own progress bars and a built-in watch recorder that marks a video watched once you pass your chosen threshold
 - **Hide ignored videos** - recommendations that keep reappearing without a single click get hidden after enough sightings within a sliding window
+- **Watch Later aware** - videos saved to your Watch Later playlist are never hidden or reported as ignored while unwatched, and can optionally be removed from the playlist once watched
 - **Teach the algorithm** - automatically sends YouTube's real "Not interested" signal for hidden videos, and tracks the honor rate so you can see how much YouTube actually respects it
 - **Stats dashboard** - how much of your feed was removed and why, whether the feedback sticks, and whether YouTube is learning over time
 - **Popup glance** - this week's impact right from the toolbar
