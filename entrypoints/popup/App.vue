@@ -64,7 +64,7 @@ const weekHidden = computed(() => {
 const todayLine = computed(() => {
 	const today = statsByDay.value.get(dayKey()) ?? {};
 	const { hidden = 0, feedbackSent = 0 } = today;
-	if (!hidden && !feedbackSent) return 'Nothing hidden today — feed is clean.';
+	if (!hidden && !feedbackSent) return 'Nothing hidden today, feed is clean.';
 	return `Today · ${hidden} hidden · ${feedbackSent} sent`;
 });
 

@@ -2,10 +2,6 @@
 	<div class="stats-page">
 		<div class="head">
 			<h1 class="page-title">Stats</h1>
-			<div class="ranges">
-				<button v-for="r in RANGES" :key="r" :class="['chip', { active: r === rangeDays }]" type="button"
-					@click="rangeDays = r">{{ r }}d</button>
-			</div>
 		</div>
 
 		<section class="hero">
@@ -53,6 +49,10 @@
 		<section class="chart-block">
 			<div class="chart-head">
 				<span class="chart-title">Daily activity</span>
+				<div class="ranges">
+					<button v-for="r in RANGES" :key="r" :class="['chip', { active: r === rangeDays }]" type="button"
+						@click="rangeDays = r">{{ r }}d</button>
+				</div>
 			</div>
 			<LineChart v-if="hasChartData" :labels="chartLabels" :series="chartSeries" />
 			<p v-else class="empty">No activity yet, browse YouTube and come back.</p>
