@@ -5,15 +5,18 @@
 
 import { browser } from 'wxt/browser';
 
-import { requestTokens, sendNotInterested } from './bridge.js';
+import { fetchWatchLater, removeFromWatchLater, requestTokens, sendNotInterested } from './bridge.js';
 import { findVideoCards, extractVideoInfo, currentSurface } from './extract.js';
 import {
 	applyHiding,
 	clearHiding,
+	currentSettings,
 	initHider,
 	isSurfaceEnabled,
+	isWatchLater,
 	setIgnored,
 	setRecorderWatched,
+	setWatchLater,
 	setWhitelist,
 } from './hide.js';
 
@@ -35,6 +38,8 @@ export function startFeedWatcher(ctx) {
 	const observedCards = new Map(); // card element -> videoId (grows per page session)
 	const dirty = new Set(); // session records with unsent changes
 	const feedbackConsidered = new Set(); // videoIds already offered for feedback
+	const wlRemovalTried = new Set(); // videoIds already given a WL-removal attempt
+	const harvestedWl = new Set(); // videoIds already harvested from the WL page
 	const pendingRoots = new Set();
 	let flushTimer = null;
 
@@ -120,6 +125,7 @@ export function startFeedWatcher(ctx) {
 			const info = extractVideoInfo(card);
 			const hiddenReason = applyHiding(card, info, videoId);
 			const hidden = hiddenReason != null;
+			maybeRemoveWatchedWl(videoId, info);
 
 			// Observe each card element once; recycled elements update their id.
 			if (!observedCards.has(card)) exposure.observe(card);
@@ -216,10 +222,63 @@ export function startFeedWatcher(ctx) {
 					})
 					.catch((err) => console.warn('[byf] feedback result failed:', err));
 			}
-		} catch (err) {
-			console.warn('[byf] feedback drain failed:', err);
-		} finally {
-			draining = false;
+	} catch (err) {
+		console.warn('[byf] feedback drain failed:', err);
+	} finally {
+		draining = false;
+	}
+}
+
+	// Watch Later videos that count as watched leave the playlist when the
+	// user opts in (removeWatchedWatchLater); the exemption then lapses with
+	// them. Trigger: a card's own progress bar at/over the threshold, which
+	// also covers watches that happened on other devices.
+	function maybeRemoveWatchedWl(videoId, info) {
+		if (wlRemovalTried.has(videoId) || !isWatchLater(videoId)) return;
+		const s = currentSettings();
+		if (!s.removeWatchedWatchLater) return;
+		if (!(info.watchedPct != null && info.watchedPct >= s.watchedThresholdPct)) return;
+		wlRemovalTried.add(videoId);
+		removeFromWatchLater(videoId)
+			.then((result) => {
+				if (!result?.ok) {
+					console.warn('[byf] WL removal failed for', videoId, result?.error ?? 'no bridge');
+				}
+				return browser.runtime.sendMessage({
+					type: 'wl/removed',
+					videoId,
+					title: info.title,
+					ok: Boolean(result?.ok),
+				});
+			})
+			.catch((err) => console.warn('[byf] WL removal report failed:', err));
+	}
+
+	// The background asked this tab for a fresh full Watch Later snapshot
+	// (startup with a stale/absent snapshot). Result flows back via wl/ids.
+	function refreshWatchLater() {
+		fetchWatchLater()
+			.then((result) => {
+				if (!result) throw new Error('bridge timeout');
+				return browser.runtime.sendMessage({ type: 'wl/ids', ids: result.ids ?? [] });
+			})
+			.catch((err) => console.warn('[byf] WL refresh failed:', err));
+	}
+
+	// While the user browses their own Watch Later page, the rendered rows are
+	// the live truth: a free, always-fresh (if partial) sync. New ids only,
+	// deduped per page session so interval scans stay quiet.
+	function harvestWatchLaterPage() {
+		if (location.pathname !== '/playlist' || !/[?&]list=WL(&|$)/.test(location.search)) return;
+		const ids = [];
+		for (const [videoId] of findVideoCards(document)) {
+			if (!harvestedWl.has(videoId)) {
+				harvestedWl.add(videoId);
+				ids.push(videoId);
+			}
+		}
+		if (ids.length > 0) {
+			browser.runtime.sendMessage({ type: 'wl/observed', ids }).catch(() => {});
 		}
 	}
 
@@ -232,17 +291,28 @@ export function startFeedWatcher(ctx) {
 	});
 	observer.observe(document.body, { childList: true, subtree: true });
 
-	const intervalId = setInterval(() => scan(document), SCAN_INTERVAL_MS);
-	const onNavigated = () => scan(document);
+	const intervalId = setInterval(() => {
+		harvestWatchLaterPage();
+		scan(document);
+	}, SCAN_INTERVAL_MS);
+	const onNavigated = () => {
+		harvestWatchLaterPage();
+		scan(document);
+	};
 	document.addEventListener('yt-navigate-finish', onNavigated);
 
-	// Live state (whitelist + recorder-watched + ignored) from the background.
+	// Live state (whitelist + recorder-watched + ignored + WL) from the
+	// background, plus ad-hoc WL refresh requests.
 	const onRuntimeMessage = (message) => {
-		if (message?.type !== 'state/updated') return;
-		setWhitelist(message.whitelist ?? []);
-		setRecorderWatched(message.watched ?? []);
-		setIgnored(message.ignored ?? []);
-		scan(document);
+		if (message?.type === 'state/updated') {
+			setWhitelist(message.whitelist ?? []);
+			setRecorderWatched(message.watched ?? []);
+			setIgnored(message.ignored ?? []);
+			setWatchLater(message.wl ?? []);
+			scan(document);
+		} else if (message?.type === 'wl/refresh') {
+			refreshWatchLater();
+		}
 	};
 	browser.runtime.onMessage.addListener(onRuntimeMessage);
 
@@ -252,6 +322,7 @@ export function startFeedWatcher(ctx) {
 			setWhitelist(res?.whitelist ?? []);
 			setRecorderWatched(res?.watched ?? []);
 			setIgnored(res?.ignored ?? []);
+			setWatchLater(res?.wl ?? []);
 		} catch {
 			// extension context gone; nothing to do
 		}

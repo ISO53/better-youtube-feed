@@ -61,6 +61,16 @@
 			</SettingsRow>
 		</SettingsGroup>
 
+		<SettingsGroup title="Watch Later">
+			<SettingsRow label="Respect Watch Later"
+				desc="Always on: videos saved to your Watch Later playlist are never hidden or reported as ignored while unwatched" />
+			<SettingsRow label="Remove watched videos"
+				desc="When a Watch Later video counts as watched, remove it from the playlist so it can be hidden and reported like any other watched video">
+				<ToggleSwitch :model-value="settings.removeWatchedWatchLater" label="Remove watched Watch Later videos"
+					@update:model-value="onWlRemovalToggle" />
+			</SettingsRow>
+		</SettingsGroup>
+
 		<SettingsGroup title="Active pages">
 			<SettingsRow v-for="page in SURFACES" :key="page.key" :label="page.label" :desc="page.desc">
 				<ToggleSwitch :model-value="settings.enabledSurfaces[page.key]" :label="page.label"
@@ -102,10 +112,11 @@ const settings = reactive({
 	recordWatches: true,
 	hideIgnored: true,
 	ignoreThreshold: 5,
-	ignoreWindowDays: 14,
-	sendFeedback: true,
-	enabledSurfaces: { home: true, subscriptions: false, search: false, watch: true, other: false },
-});
+		ignoreWindowDays: 14,
+		sendFeedback: true,
+		removeWatchedWatchLater: false,
+		enabledSurfaces: { home: true, subscriptions: false, search: false, watch: true, other: false },
+	});
 
 let thresholdTimer = null;
 let ignoreTimer = null;
@@ -121,6 +132,7 @@ onMounted(async () => {
 	settings.ignoreThreshold = stored.ignoreThreshold;
 	settings.ignoreWindowDays = stored.ignoreWindowDays;
 	settings.sendFeedback = stored.sendFeedback;
+	settings.removeWatchedWatchLater = stored.removeWatchedWatchLater;
 	Object.assign(settings.enabledSurfaces, stored.enabledSurfaces ?? {});
 });
 
@@ -181,6 +193,12 @@ function onFeedbackToggle(value) {
 	settings.sendFeedback = value;
 	setSettings({ sendFeedback: value });
 	recordSettingsChange(`Send feedback turned ${value ? 'on' : 'off'}`);
+}
+
+function onWlRemovalToggle(value) {
+	settings.removeWatchedWatchLater = value;
+	setSettings({ removeWatchedWatchLater: value });
+	recordSettingsChange(`Remove watched Watch Later videos turned ${value ? 'on' : 'off'}`);
 }
 
 function onIgnoreWindow(value) {

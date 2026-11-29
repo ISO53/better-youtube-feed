@@ -47,6 +47,7 @@ const FILTERS = [
 	{ value: 'whitelist', label: 'Whitelist' },
 	{ value: 'watch', label: 'Watched' },
 	{ value: 'feedback', label: 'Feedback' },
+	{ value: 'wl', label: 'Watch Later' },
 	{ value: 'settings', label: 'Settings' },
 	{ value: 'error', label: 'Errors' },
 ];
@@ -158,6 +159,10 @@ onUnmounted(() => clearInterval(pollTimer));
 
 .badge-feedback {
 	color: #b39ddb;
+}
+
+.badge-wl {
+	color: #64b5f6;
 }
 
 .video {

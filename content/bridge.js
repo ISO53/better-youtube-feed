@@ -30,13 +30,31 @@ export function sendNotInterested(tokens, withReason) {
 	return request('byf-send-request', { tokens, withReason });
 }
 
-function request(type, payload) {
+/**
+ * Full Watch Later playlist via the page's own innertube client.
+ * Multi-page fetch, so it gets a generous timeout.
+ * @returns {Promise<{ids: string[]}|null>}
+ */
+export function fetchWatchLater() {
+	return request('byf-wl-fetch', {}, 30_000);
+}
+
+/**
+ * Remove one video from the user's Watch Later playlist.
+ * @param {string} videoId
+ * @returns {Promise<{ok: boolean, error?: string}|null>}
+ */
+export function removeFromWatchLater(videoId) {
+	return request('byf-wl-remove', { videoId }, 8_000);
+}
+
+function request(type, payload, timeoutMs = REQUEST_TIMEOUT_MS) {
 	return new Promise((resolve) => {
 		const id = `byf-${nextId++}`;
 		pending.set(id, resolve);
 		setTimeout(() => {
 			if (pending.delete(id)) resolve(null);
-		}, REQUEST_TIMEOUT_MS);
+		}, timeoutMs);
 		window.postMessage({ source: 'byf-isolated', id, type, ...payload }, window.location.origin);
 	});
 }
