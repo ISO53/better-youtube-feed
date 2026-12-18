@@ -10,6 +10,9 @@
   <a href="https://chromewebstore.google.com/detail/better-youtube-feed/jmbkedkfcoicibohlcaooefcklbenjmn">
     <img src="https://github.com/user-attachments/assets/d0bfb1ea-67d9-4538-97d7-7b66f61423bd" height="75">
   </a>
+  <a href="https://addons.mozilla.org/addon/better-youtube-feed/?utm_source=github&utm_medium=readme&utm_campaign=repo_badge">
+    <img src="https://github.com/user-attachments/assets/c2dcc99d-8d4f-44e0-83c0-73575d42494a" alt="Get the Add-on for Firefox" height="75">
+  </a>
 </p>
 
 A browser extension that stops YouTube from showing you videos you've already watched or keep ignoring without opening and, optionally, sends YouTube's own "Not interested" feedback for them so the recommender learns to replace them with fresh ones over time.
